@@ -88,6 +88,45 @@ describe('authentication and sessions', () => {
     expect(me.body.data.email).toBe('customer1@test.local');
   });
 
+  it('lets anyone self-register as a driver or customer without a token', async () => {
+    const response = await request(app).post('/api/v1/auth/signup').send({
+      email: 'self.signup@test.local',
+      password: 'AnotherPassword1!',
+      fullName: 'Self Signup',
+      role: 'driver',
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.body.data.email).toBe('self.signup@test.local');
+    expect(response.body.data.role).toBe('driver');
+    expect(JSON.stringify(response.body)).not.toContain('password_hash');
+  });
+
+  it('rejects public signup for privileged roles', async () => {
+    const response = await request(app).post('/api/v1/auth/signup').send({
+      email: 'sneaky@test.local',
+      password: 'AnotherPassword1!',
+      fullName: 'Sneaky',
+      role: 'fleet_admin',
+    });
+
+    expect(response.status).toBe(422);
+  });
+
+  it('rejects duplicate signup emails', async () => {
+    const payload = {
+      email: 'dupe@test.local',
+      password: 'AnotherPassword1!',
+      fullName: 'Dupe',
+      role: 'customer',
+    };
+    const first = await request(app).post('/api/v1/auth/signup').send(payload);
+    expect(first.status).toBe(201);
+
+    const second = await request(app).post('/api/v1/auth/signup').send(payload);
+    expect(second.status).toBe(409);
+  });
+
   it('allows only fleet admins to create users', async () => {
     const fixture = await seedFixture();
     const payload = {

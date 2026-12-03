@@ -203,7 +203,7 @@ export const authApi = {
     role: string;
     phone?: string;
   }): Promise<User> {
-    const result = await apiFetch<User>('/auth/register', {
+    const result = await apiFetch<User>('/auth/signup', {
       method: 'POST',
       body: input,
     });

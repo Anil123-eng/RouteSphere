@@ -7,8 +7,7 @@ import { ApiError, authApi } from '@/lib/api';
 
 const ROLE_OPTIONS = [
   { label: 'Driver', value: 'driver' },
-  { label: 'Dispatcher', value: 'dispatcher' },
-  { label: 'Manager', value: 'fleet_admin' },
+  { label: 'Customer', value: 'customer' },
 ];
 
 interface FormState {

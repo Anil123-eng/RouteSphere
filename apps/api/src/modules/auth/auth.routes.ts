@@ -119,6 +119,42 @@ authRouter.get(
 );
 
 authRouter.post(
+  '/signup',
+  validate({
+    body: z.object({
+      email: z.string().email(),
+      password: z.string().min(8).max(128),
+      fullName: z.string().min(2).max(120),
+      role: z.enum(['customer', 'driver']).default('customer'),
+      phone: z.string().max(30).optional(),
+    }),
+  }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { hashPassword } = await import('./auth.service');
+    const existing = await db
+      .selectFrom('users')
+      .select('id')
+      .where('email', '=', req.body.email.toLowerCase())
+      .executeTakeFirst();
+    if (existing) {
+      throw new AppError(409, 'EMAIL_IN_USE', 'An account with this email already exists');
+    }
+    const inserted = await db
+      .insertInto('users')
+      .values({
+        email: req.body.email.toLowerCase(),
+        password_hash: await hashPassword(req.body.password),
+        full_name: req.body.fullName,
+        role: req.body.role,
+        phone: req.body.phone ?? null,
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    created(res, toPublicUser(inserted));
+  }),
+);
+
+authRouter.post(
   '/register',
   authenticate,
   requireRoles('fleet_admin'),
