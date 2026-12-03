@@ -196,6 +196,19 @@ export const authApi = {
     writeTokens(result.data);
     return result.data;
   },
+  async register(input: {
+    email: string;
+    password: string;
+    fullName: string;
+    role: string;
+    phone?: string;
+  }): Promise<User> {
+    const result = await apiFetch<User>('/auth/register', {
+      method: 'POST',
+      body: input,
+    });
+    return result.data;
+  },
   async me(): Promise<User> {
     const result = await apiFetch<User>('/auth/me');
     return result.data;

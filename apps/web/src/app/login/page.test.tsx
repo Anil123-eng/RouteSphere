@@ -32,10 +32,10 @@ describe('LoginPage', () => {
     render(<LoginPage />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Driver' }));
-    expect(screen.getByLabelText('Email')).toHaveValue('driver@routesphere.test');
+    expect(screen.getByLabelText('Email address')).toHaveValue('driver@routesphere.test');
 
     await userEvent.click(screen.getByRole('button', { name: 'Dispatcher' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Login' }));
 
     expect(login).toHaveBeenCalledWith('dispatcher@routesphere.test', 'Password123!');
     expect(replace).toHaveBeenCalledWith('/dashboard');

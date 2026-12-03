@@ -19,7 +19,10 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('dispatcher@routesphere.test');
   const [password, setPassword] = useState('Password123!');
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -28,12 +31,32 @@ export default function LoginPage() {
     }
   }, [loading, user, router]);
 
+  function validate(): boolean {
+    const next: { email?: string; password?: string } = {};
+    if (!email.trim()) {
+      next.email = 'Email is required';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      next.email = 'Enter a valid email address';
+    }
+    if (!password) {
+      next.password = 'Password is required';
+    } else if (password.length < 8) {
+      next.password = 'Password must be at least 8 characters';
+    }
+    setFieldErrors(next);
+    return Object.keys(next).length === 0;
+  }
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    setSubmitting(true);
     setError(null);
+    if (!validate()) return;
+    setSubmitting(true);
     try {
       const nextUser = await login(email.trim(), password);
+      if (rememberMe && typeof window !== 'undefined') {
+        window.localStorage.setItem('routesphere.rememberedEmail', email.trim());
+      }
       router.replace(homeForRole(nextUser.role));
     } catch (err) {
       setError(
@@ -75,67 +98,130 @@ export default function LoginPage() {
         </p>
       </div>
 
-      <div className="flex items-center justify-center px-6 py-12">
+      <div className="flex items-center justify-center px-4 py-12 sm:px-6">
         <div className="w-full max-w-md">
-          <div className="mb-8 lg:hidden">
-            <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand-600 text-xl font-black text-white">
-              R
-            </span>
+          <div className="mb-8 flex justify-center lg:hidden">
+            <div className="flex items-center gap-2">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand-600 text-xl font-black text-white">
+                R
+              </span>
+              <span className="text-lg font-bold text-slate-900">RouteSphere</span>
+            </div>
           </div>
-          <h2 className="text-2xl font-bold text-slate-900">Sign in</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Use a demo account below or your own credentials.
-          </p>
 
-          <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
-            <div>
-              <label className="label" htmlFor="email">
-                Email
-              </label>
-              <input
-                id="email"
-                className="input"
-                type="email"
-                autoComplete="username"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-              />
-            </div>
-            <div>
-              <label className="label" htmlFor="password">
-                Password
-              </label>
-              <input
-                id="password"
-                className="input"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-              />
-            </div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+            <h2 className="text-2xl font-bold text-slate-900">Welcome back</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Sign in to your RouteSphere account.
+            </p>
 
-            {error ? (
-              <div
-                role="alert"
-                className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
-              >
-                {error}
+            <form className="mt-6 space-y-4" onSubmit={handleSubmit} noValidate>
+              <div>
+                <label className="label" htmlFor="email">
+                  Email address
+                </label>
+                <input
+                  id="email"
+                  className="input"
+                  type="email"
+                  autoComplete="username"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined }));
+                  }}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                />
+                {fieldErrors.email ? (
+                  <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.email}</p>
+                ) : null}
               </div>
-            ) : null}
 
-            <button type="submit" className="btn-primary w-full" disabled={submitting}>
-              {submitting ? 'Signing in…' : 'Sign in'}
-            </button>
-          </form>
+              <div>
+                <label className="label" htmlFor="password">
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="password"
+                    className="input pr-10"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(event) => {
+                      setPassword(event.target.value);
+                      if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined }));
+                    }}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500 hover:text-brand-600"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+                {fieldErrors.password ? (
+                  <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.password}</p>
+                ) : null}
+              </div>
 
-          <div className="mt-8">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-2 text-sm text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(event) => setRememberMe(event.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                  />
+                  Remember me
+                </label>
+                <Link
+                  href="/forgot-password"
+                  className="text-sm font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
+
+              {error ? (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+                >
+                  {error}
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                className="btn-primary w-full"
+                disabled={submitting}
+              >
+                {submitting ? 'Signing in…' : 'Login'}
+              </button>
+            </form>
+
+            <p className="mt-6 text-center text-sm text-slate-500">
+              New user?{' '}
+              <Link
+                href="/register"
+                className="font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+              >
+                Register here
+              </Link>
+            </p>
+          </div>
+
+          <div className="mt-6">
+            <p className="mb-2 text-center text-xs font-semibold uppercase tracking-wide text-slate-400">
               Demo accounts
             </p>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap justify-center gap-2">
               {DEMO_ACCOUNTS.map((account) => (
                 <button
                   key={account.email}
@@ -144,6 +230,7 @@ export default function LoginPage() {
                   onClick={() => {
                     setEmail(account.email);
                     setPassword(account.password);
+                    setFieldErrors({});
                   }}
                 >
                   {account.label}
@@ -152,7 +239,7 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <p className="mt-8 text-sm text-slate-500">
+          <p className="mt-6 text-center text-sm text-slate-500">
             Tracking a parcel?{' '}
             <Link className="font-semibold text-brand-700 hover:underline" href="/track">
               Open public tracking
