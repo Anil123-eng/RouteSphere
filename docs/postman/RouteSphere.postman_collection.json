@@ -1,0 +1,365 @@
+{
+  "info": {
+    "_postman_id": "7b1f0c2e-9a4d-4f3a-8c1e-routesphere0001",
+    "name": "RouteSphere API",
+    "description": "RouteSphere logistics API. Import, run **Auth → Login dispatcher**, then use the saved `accessToken` variable for the protected folders. Set `baseUrl` to http://localhost:4100/api/v1 for the local dev port used by this repository, or http://localhost:4000/api/v1 for Docker.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4100/api/v1" },
+    { "key": "baseUrlHost", "value": "http://localhost:4100" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "shipmentId", "value": "" },
+    { "key": "driverId", "value": "" },
+    { "key": "vehicleId", "value": "" },
+    { "key": "warehouseId", "value": "" },
+    { "key": "customerId", "value": "" },
+    { "key": "notificationId", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('request id header present', () => pm.response.headers.has('x-request-id'));"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Liveness",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrlHost}}/health/live", "host": ["{{baseUrlHost}}"], "path": ["health", "live"] } },
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('ok', () => pm.response.to.have.status(200));"] } }]
+        },
+        {
+          "name": "Readiness (DB + Redis)",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrlHost}}/health/ready", "host": ["{{baseUrlHost}}"], "path": ["health", "ready"] } }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login dispatcher",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('accessToken', body.data.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', body.data.refreshToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"dispatcher@routesphere.test\",\n  \"password\": \"Password123!\"\n}" },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Login driver",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"driver1@routesphere.test\",\n  \"password\": \"Password123!\"\n}" },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Current user",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/auth/me", "host": ["{{baseUrl}}"], "path": ["auth", "me"] } }
+        },
+        {
+          "name": "List customers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data[0]) pm.collectionVariables.set('customerId', body.data[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/auth/users?role=customer", "host": ["{{baseUrl}}"], "path": ["auth", "users"], "query": [{ "key": "role", "value": "customer" }] }
+          }
+        },
+        {
+          "name": "Refresh token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('accessToken', body.data.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', body.data.refreshToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/auth/refresh", "host": ["{{baseUrl}}"], "path": ["auth", "refresh"] }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/auth/logout", "host": ["{{baseUrl}}"], "path": ["auth", "logout"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Warehouses",
+      "item": [
+        {
+          "name": "List warehouses",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data[0]) pm.collectionVariables.set('warehouseId', body.data[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/warehouses?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["warehouses"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] } }
+        },
+        {
+          "name": "Warehouse overview",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/warehouses/{{warehouseId}}/overview", "host": ["{{baseUrl}}"], "path": ["warehouses", "{{warehouseId}}", "overview"] } }
+        }
+      ]
+    },
+    {
+      "name": "Fleet",
+      "item": [
+        {
+          "name": "List vehicles",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data[0]) pm.collectionVariables.set('vehicleId', body.data[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/fleet/vehicles?pageSize=50", "host": ["{{baseUrl}}"], "path": ["fleet", "vehicles"], "query": [{ "key": "pageSize", "value": "50" }] } }
+        },
+        {
+          "name": "Create vehicle",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"warehouseId\": \"{{warehouseId}}\",\n  \"plateNumber\": \"KA01ZZ9999\",\n  \"vehicleType\": \"van\",\n  \"capacityWeightKg\": 750,\n  \"capacityVolumeM3\": 6\n}" },
+            "url": { "raw": "{{baseUrl}}/fleet/vehicles", "host": ["{{baseUrl}}"], "path": ["fleet", "vehicles"] }
+          }
+        },
+        {
+          "name": "List drivers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data[0]) pm.collectionVariables.set('driverId', body.data[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/fleet/drivers?pageSize=50", "host": ["{{baseUrl}}"], "path": ["fleet", "drivers"], "query": [{ "key": "pageSize", "value": "50" }] } }
+        },
+        {
+          "name": "Fleet overview",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/fleet/overview", "host": ["{{baseUrl}}"], "path": ["fleet", "overview"] } }
+        }
+      ]
+    },
+    {
+      "name": "Shipments",
+      "item": [
+        {
+          "name": "List shipments",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/shipments?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["shipments"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] } }
+        },
+        {
+          "name": "Create shipment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('shipmentId', body.data.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"originWarehouseId\": \"{{warehouseId}}\",\n  \"recipientName\": \"Priya Sharma\",\n  \"recipientPhone\": \"+919876543210\",\n  \"destinationAddress\": \"42 MG Road, Indiranagar\",\n  \"destinationCity\": \"Bengaluru\",\n  \"destinationLat\": 12.9719,\n  \"destinationLng\": 77.6412,\n  \"priority\": \"express\",\n  \"weightKg\": 35,\n  \"volumeM3\": 0.4,\n  \"pickupWindowStart\": \"2030-01-01T09:00:00.000Z\",\n  \"pickupWindowEnd\": \"2030-01-01T11:00:00.000Z\",\n  \"deliveryWindowStart\": \"2030-01-01T13:00:00.000Z\",\n  \"deliveryWindowEnd\": \"2030-01-01T17:00:00.000Z\",\n  \"notes\": \"Call on arrival\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/shipments", "host": ["{{baseUrl}}"], "path": ["shipments"] }
+          }
+        },
+        {
+          "name": "Shipment detail",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/shipments/{{shipmentId}}", "host": ["{{baseUrl}}"], "path": ["shipments", "{{shipmentId}}"] } }
+        },
+        {
+          "name": "Assign driver + vehicle (idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"driverId\": \"{{driverId}}\",\n  \"vehicleId\": \"{{vehicleId}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/shipments/{{shipmentId}}/assign", "host": ["{{baseUrl}}"], "path": ["shipments", "{{shipmentId}}", "assign"] }
+          }
+        },
+        {
+          "name": "Change status",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"in_transit\",\n  \"version\": 2\n}" },
+            "url": { "raw": "{{baseUrl}}/shipments/{{shipmentId}}/status", "host": ["{{baseUrl}}"], "path": ["shipments", "{{shipmentId}}", "status"] }
+          }
+        },
+        {
+          "name": "Capture proof of delivery",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"proofType\": \"photo\",\n  \"fileUrl\": \"https://proofs.routesphere.test/proof.jpg\",\n  \"recipientName\": \"Priya Sharma\",\n  \"notes\": \"Handed to recipient\"\n}" },
+            "url": { "raw": "{{baseUrl}}/shipments/{{shipmentId}}/proof", "host": ["{{baseUrl}}"], "path": ["shipments", "{{shipmentId}}", "proof"] }
+          }
+        },
+        {
+          "name": "Shipment tracking (history)",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/shipments/{{shipmentId}}/tracking?includeHistory=true", "host": ["{{baseUrl}}"], "path": ["shipments", "{{shipmentId}}", "tracking"], "query": [{ "key": "includeHistory", "value": "true" }] } }
+        },
+        {
+          "name": "Create shipping label",
+          "request": { "method": "POST", "header": [{ "key": "Idempotency-Key", "value": "{{$guid}}" }], "url": { "raw": "{{baseUrl}}/shipments/{{shipmentId}}/label", "host": ["{{baseUrl}}"], "path": ["shipments", "{{shipmentId}}", "label"] } }
+        },
+        {
+          "name": "Analytics summary",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/shipments/analytics/summary", "host": ["{{baseUrl}}"], "path": ["shipments", "analytics", "summary"] } }
+        }
+      ]
+    },
+    {
+      "name": "Routes",
+      "item": [
+        {
+          "name": "Optimize route for shipment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"shipmentId\": \"{{shipmentId}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/routes/optimize", "host": ["{{baseUrl}}"], "path": ["routes", "optimize"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tracking service (proxied)",
+      "item": [
+        {
+          "name": "Fleet report",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/tracking/fleet-report", "host": ["{{baseUrl}}"], "path": ["tracking", "fleet-report"] } }
+        },
+        {
+          "name": "Vehicle latest position",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/tracking/vehicles/{{vehicleId}}/position", "host": ["{{baseUrl}}"], "path": ["tracking", "vehicles", "{{vehicleId}}", "position"] } }
+        },
+        {
+          "name": "Shipment ETA",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/tracking/shipments/{{shipmentId}}/eta", "host": ["{{baseUrl}}"], "path": ["tracking", "shipments", "{{shipmentId}}", "eta"] } }
+        }
+      ]
+    },
+    {
+      "name": "Integrations",
+      "item": [
+        {
+          "name": "Provider status",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/integrations/status", "host": ["{{baseUrl}}"], "path": ["integrations", "status"] } }
+        },
+        {
+          "name": "Geocode address",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"address\": \"42 MG Road, Bengaluru\"\n}" },
+            "url": { "raw": "{{baseUrl}}/integrations/geocode", "host": ["{{baseUrl}}"], "path": ["integrations", "geocode"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "List notifications",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/notifications?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["notifications"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] } }
+        },
+        {
+          "name": "Delivery stats",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/notifications/stats", "host": ["{{baseUrl}}"], "path": ["notifications", "stats"] } }
+        }
+      ]
+    },
+    {
+      "name": "Public tracking",
+      "item": [
+        {
+          "name": "Track by reference + phone",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/public/track/RS-2026-100003?phone=3333", "host": ["{{baseUrl}}"], "path": ["public", "track", "RS-2026-100003"], "query": [{ "key": "phone", "value": "3333" }] } }
+        }
+      ]
+    }
+  ]
+}
