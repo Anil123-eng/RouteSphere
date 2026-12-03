@@ -12,7 +12,7 @@ const int = (value: string | undefined, fallback: number) => {
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? 'development',
   isTest: process.env.NODE_ENV === 'test',
-  port: int(process.env.API_PORT, 4000),
+  port: int(process.env.PORT ?? process.env.API_PORT, 4000),
   databaseUrl:
     process.env.DATABASE_URL ??
     'postgresql://routesphere:routesphere_dev_password@localhost:55435/routesphere',
