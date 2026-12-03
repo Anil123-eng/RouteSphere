@@ -1,0 +1,215 @@
+# ---------------------------------------------------------------------------
+# RouteSphere full stack.
+#   docker compose up -d --build
+#   docker compose run --rm migrate          # apply migrations
+#   docker compose exec api node dist/db/seed.js   # optional demo data
+#
+# Everything below reads .env when present, and otherwise falls back to the
+# safe development defaults from .env.example.
+# ---------------------------------------------------------------------------
+name: routesphere
+
+x-api-env: &api-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://${POSTGRES_USER:-routesphere}:${POSTGRES_PASSWORD:-routesphere_dev_password}@postgres:5432/${POSTGRES_DB:-routesphere}
+  REDIS_URL: redis://redis:6379
+  API_PORT: "4000"
+  API_PUBLIC_URL: http://${DOMAIN:-localhost}
+  CORS_ORIGINS: http://${DOMAIN:-localhost},http://localhost:3000
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-only-access-secret-change-me-32-chars-min}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-only-refresh-secret-change-me-32-chars}
+  ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-15m}
+  REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-7}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  TRACKING_SERVICE_URL: http://tracking:8001
+  ROUTING_SERVICE_URL: http://routing:8002
+  TRACKING_API_KEY: ${TRACKING_API_KEY:-dev-tracking-key-change-me}
+  ROUTING_API_KEY: ${ROUTING_API_KEY:-dev-routing-key-change-me}
+  INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key-change-me}
+  MAPS_PROVIDER_URL: ${MAPS_PROVIDER_URL:-}
+  MAPS_PROVIDER_KEY: ${MAPS_PROVIDER_KEY:-}
+  NOTIFICATION_PROVIDER_URL: ${NOTIFICATION_PROVIDER_URL:-}
+  NOTIFICATION_PROVIDER_KEY: ${NOTIFICATION_PROVIDER_KEY:-}
+  NOTIFICATION_WEBHOOK_SECRET: ${NOTIFICATION_WEBHOOK_SECRET:-dev-webhook-secret-change-me}
+  LABEL_PROVIDER_URL: ${LABEL_PROVIDER_URL:-}
+  LABEL_PROVIDER_KEY: ${LABEL_PROVIDER_KEY:-}
+  INTEGRATION_TIMEOUT_MS: ${INTEGRATION_TIMEOUT_MS:-2500}
+  INTEGRATION_MAX_RETRIES: ${INTEGRATION_MAX_RETRIES:-2}
+
+x-python-env: &python-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-routesphere}:${POSTGRES_PASSWORD:-routesphere_dev_password}@postgres:5432/${POSTGRES_DB:-routesphere}
+  TRACKING_API_KEY: ${TRACKING_API_KEY:-dev-tracking-key-change-me}
+  ROUTING_API_KEY: ${ROUTING_API_KEY:-dev-routing-key-change-me}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: routesphere-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-routesphere}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-routesphere_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-routesphere}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "${POSTGRES_PORT:-55435}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-routesphere} -d ${POSTGRES_DB:-routesphere}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [routesphere]
+
+  redis:
+    image: redis:7-alpine
+    container_name: routesphere-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [routesphere]
+
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: routesphere-api:local
+    command: ["node", "dist/db/migrate.js"]
+    environment: *api-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks: [routesphere]
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: routesphere-api:local
+    container_name: routesphere-api
+    restart: unless-stopped
+    environment: *api-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      tracking:
+        condition: service_started
+      routing:
+        condition: service_started
+    expose:
+      - "4000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks: [routesphere]
+
+  worker:
+    image: routesphere-api:local
+    container_name: routesphere-worker
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    environment: *api-env
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [routesphere]
+
+  tracking:
+    build:
+      context: .
+      dockerfile: services/tracking/Dockerfile
+    container_name: routesphere-tracking
+    restart: unless-stopped
+    environment: *python-env
+    expose:
+      - "8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [routesphere]
+
+  routing:
+    build:
+      context: .
+      dockerfile: services/routing/Dockerfile
+    container_name: routesphere-routing
+    restart: unless-stopped
+    environment: *python-env
+    expose:
+      - "8002"
+    networks: [routesphere]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: /api/v1
+    image: routesphere-web:local
+    container_name: routesphere-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: /api/v1
+    expose:
+      - "3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [routesphere]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: routesphere-caddy
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-ops@example.com}
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+      - "${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - web
+      - api
+      - tracking
+      - routing
+    networks: [routesphere]
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  routesphere:
+    driver: bridge

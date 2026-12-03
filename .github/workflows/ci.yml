@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  api:
+    name: API · typecheck, lint, build, test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: routesphere
+          POSTGRES_PASSWORD: routesphere_dev_password
+          POSTGRES_DB: routesphere
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U routesphere"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://routesphere:routesphere_dev_password@localhost:5432/routesphere
+      TEST_DATABASE_URL: postgresql://routesphere:routesphere_dev_password@localhost:5432/routesphere_test
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci-access-secret-ci-access-secret-32ch
+      JWT_REFRESH_SECRET: ci-refresh-secret-ci-refresh-secret-32ch
+      LOG_LEVEL: silent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck --workspace apps/api
+      - run: npm run lint --workspace apps/api
+      - run: npm run build --workspace apps/api
+      - run: npm run migrate --workspace apps/api
+      - run: npm run test --workspace apps/api
+
+  web:
+    name: Web · typecheck, lint, unit tests, build
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck --workspace apps/web
+      - run: npm run lint --workspace apps/web
+      - run: npm run test --workspace apps/web
+      - run: npm run build --workspace apps/web
+
+  e2e:
+    name: Web · Playwright smoke
+    runs-on: ubuntu-latest
+    needs: web
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - run: npm run build --workspace apps/web
+      - run: npm run e2e --workspace apps/web
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 7
+
+  python:
+    name: Python · tracking + routing tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r services/tracking/requirements.txt -r services/routing/requirements.txt pytest
+      - name: Tracking service tests
+        working-directory: services/tracking
+        run: python -m pytest tests -q
+      - name: Routing service tests
+        working-directory: services/routing
+        run: python -m pytest tests -q
+
+  docker:
+    name: Docker · compose validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - name: Build API image
+        run: docker build -f apps/api/Dockerfile -t routesphere-api:ci .
+      - name: Build web image
+        run: docker build -f apps/web/Dockerfile -t routesphere-web:ci .
+      - name: Build tracking image
+        run: docker build -f services/tracking/Dockerfile -t routesphere-tracking:ci .
+      - name: Build routing image
+        run: docker build -f services/routing/Dockerfile -t routesphere-routing:ci .

@@ -1,0 +1,52 @@
+# dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# builds
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+.next-env.d.ts
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+
+# env & secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+*.pem
+*.key
+
+# logs / runtime
+logs/
+*.log
+npm-debug.log*
+pids/
+tmp/
+uploads/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# playwright
+playwright-report/
+test-results/
+blob-report/
+
+# docker / db data
+pgdata/
+redisdata/

@@ -1,0 +1,33 @@
+{
+  "name": "routesphere",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RouteSphere - fleet, shipment, dispatch and real-time delivery tracking platform",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace apps/api",
+    "dev:api": "npm run dev --workspace apps/api",
+    "dev:web": "npm run dev --workspace apps/web",
+    "build": "npm run build --workspace apps/api && npm run build --workspace apps/web",
+    "lint": "npm run lint --workspace apps/api && npm run lint --workspace apps/web",
+    "typecheck": "npm run typecheck --workspace apps/api && npm run typecheck --workspace apps/web",
+    "test": "npm run test --workspace apps/api",
+    "test:api": "npm run test --workspace apps/api",
+    "test:web": "npm run test --workspace apps/web",
+    "test:py": "python -m pytest services/tracking/tests services/routing/tests -q",
+    "migrate": "npm run migrate --workspace apps/api",
+    "seed": "npm run seed --workspace apps/api",
+    "db:up": "docker compose up -d postgres redis",
+    "db:down": "docker compose down",
+    "compose:config": "docker compose config --quiet"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2"
+  }
+}
