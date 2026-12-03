@@ -1,0 +1,1135 @@
+openapi: 3.0.3
+info:
+  title: RouteSphere API
+  version: 1.0.0
+  description: |
+    RouteSphere logistics platform REST API.
+
+    **Authentication.** Business endpoints require a JWT access token issued by
+    `POST /api/v1/auth/login` (`Authorization: Bearer <token>`). Refresh tokens
+    rotate on every use and a reused token revokes the whole token family.
+
+    **Authorization.** Roles are `fleet_admin`, `dispatcher`, `warehouse_operator`,
+    `driver` and `customer`. Role checks are combined with resource-level checks
+    (a customer only sees their own shipments; a driver only their own assignments).
+
+    **Conventions.**
+    - All responses use `{ "data": ... }` and, for collections, `{ "meta": ... }`.
+    - Errors use `{ "error": { "code", "message", "requestId", "details?" } }`.
+    - Mutating endpoints accept an optional `Idempotency-Key` header. Replaying the
+      same key with the same body returns the stored response; a different body
+      returns `409 IDEMPOTENCY_CONFLICT`.
+    - Optimistic concurrency uses a monotonically increasing `version` field on
+      shipments. A stale `version` returns `409 CONFLICT`.
+  contact:
+    name: RouteSphere Engineering
+    url: https://github.com/Anil123-eng/RouteSphere
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local development
+  - url: https://api.routesphere.example.com/api/v1
+    description: Production (placeholder)
+tags:
+  - name: Health
+  - name: Auth
+  - name: Shipments
+  - name: Public Tracking
+  - name: Tracking
+  - name: Fleet
+  - name: Warehouses
+  - name: Routes
+  - name: Notifications
+  - name: Integrations
+  - name: Webhooks
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      tags: [Health]
+      summary: Liveness probe
+      security: []
+      responses:
+        '200':
+          description: Process is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: routesphere-api }
+  /health/ready:
+    get:
+      tags: [Health]
+      summary: Readiness probe (checks database and Redis)
+      security: []
+      responses:
+        '200':
+          description: Ready to serve traffic
+        '503':
+          description: A dependency is unavailable
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate and obtain tokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+      responses:
+        '200':
+          description: Login succeeded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      accessToken: { type: string }
+                      refreshToken: { type: string }
+                      user: { $ref: '#/components/schemas/User' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate a refresh token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        '200':
+          description: New token pair issued
+        '401':
+          description: Token expired, revoked or reused (family revoked)
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke a refresh token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        '204':
+          description: Session revoked
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Return the authenticated user
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/User' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/users:
+    get:
+      tags: [Auth]
+      summary: List active users for dispatch pickers
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: role
+          schema:
+            type: string
+            enum: [dispatcher, driver, warehouse_operator, customer, fleet_admin]
+        - in: query
+          name: q
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Up to 100 active users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/User' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Create a user (fleet admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName, role]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                fullName: { type: string }
+                role:
+                  type: string
+                  enum: [dispatcher, driver, warehouse_operator, customer, fleet_admin]
+                phone: { type: string }
+      responses:
+        '201':
+          description: User created
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /shipments:
+    get:
+      tags: [Shipments]
+      summary: List shipments scoped to the caller's role
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, assigned, in_transit, delivered, failed, cancelled]
+        - name: priority
+          in: query
+          schema:
+            type: string
+            enum: [standard, express, same_day]
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: delayed
+          in: query
+          schema: { type: boolean }
+        - name: customerId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: driverId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: warehouseId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Paginated shipments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Shipment' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+    post:
+      tags: [Shipments]
+      summary: Create a shipment (dispatcher or fleet admin)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateShipmentRequest' }
+      responses:
+        '201':
+          description: Shipment created with stops and history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/ShipmentDetail' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /shipments/analytics/summary:
+    get:
+      tags: [Shipments]
+      summary: Operational analytics summary
+      responses:
+        '200':
+          description: Counts and on-time performance
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /shipments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ShipmentId'
+    get:
+      tags: [Shipments]
+      summary: Shipment detail (resource-level access enforced)
+      responses:
+        '200':
+          description: Shipment detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/ShipmentDetail' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Shipments]
+      summary: Update editable fields with optimistic concurrency
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - type: object
+                  required: [version]
+                  properties:
+                    version: { type: integer, minimum: 1 }
+                - $ref: '#/components/schemas/UpdateShipmentRequest'
+      responses:
+        '200':
+          description: Updated shipment
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /shipments/{id}/assign:
+    parameters:
+      - $ref: '#/components/parameters/ShipmentId'
+    post:
+      tags: [Shipments]
+      summary: Assign a driver and vehicle (capacity and availability checked)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [driverId, vehicleId]
+              properties:
+                driverId: { type: string, format: uuid }
+                vehicleId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Shipment assigned
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /shipments/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/ShipmentId'
+    post:
+      tags: [Shipments]
+      summary: Transition shipment status (state machine enforced)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, version]
+              properties:
+                status:
+                  type: string
+                  enum: [pending, assigned, in_transit, delivered, failed, cancelled]
+                reason: { type: string, maxLength: 500 }
+                version: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Status updated
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /shipments/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ShipmentId'
+    post:
+      tags: [Shipments]
+      summary: Cancel a shipment and release its resources
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        '200':
+          description: Shipment cancelled
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /shipments/{id}/proof:
+    parameters:
+      - $ref: '#/components/parameters/ShipmentId'
+    post:
+      tags: [Shipments]
+      summary: Capture proof of delivery (marks the shipment delivered)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proofType, recipientName]
+              properties:
+                proofType:
+                  type: string
+                  enum: [photo, signature, otp, document]
+                fileUrl: { type: string, format: uri }
+                signatureData: { type: string }
+                otpCode: { type: string }
+                recipientName: { type: string }
+                notes: { type: string }
+      responses:
+        '200':
+          description: Proof captured and shipment delivered
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /shipments/{id}/tracking:
+    parameters:
+      - $ref: '#/components/parameters/ShipmentId'
+    get:
+      tags: [Shipments]
+      summary: Latest position plus optional raw event history (operations/driver only)
+      parameters:
+        - name: includeHistory
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Tracking view
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /shipments/{id}/label:
+    parameters:
+      - $ref: '#/components/parameters/ShipmentId'
+    post:
+      tags: [Shipments]
+      summary: Create (or return the existing) shipping label
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Label created or returned idempotently
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /public/track/{reference}:
+    get:
+      tags: [Public Tracking]
+      summary: Privacy-limited public tracking by reference and phone suffix
+      security: []
+      parameters:
+        - name: reference
+          in: path
+          required: true
+          schema: { type: string, pattern: '^RS-\\d{4}-\\d{6}$' }
+        - name: phone
+          in: query
+          required: true
+          description: Last four digits of the recipient phone number
+          schema: { type: string, minLength: 4 }
+      responses:
+        '200':
+          description: Public tracking timeline (no PII, driver or customer identifiers)
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /tracking/fleet-report:
+    get:
+      tags: [Tracking]
+      summary: Aggregated fleet report from the tracking service
+      responses:
+        '200':
+          description: Fleet report
+        '503':
+          description: Tracking service unavailable
+
+  /tracking/vehicles/{vehicleId}/position:
+    get:
+      tags: [Tracking]
+      summary: Latest trusted position for a vehicle
+      parameters:
+        - name: vehicleId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Latest position
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /tracking/shipments/{id}/eta:
+    get:
+      tags: [Tracking]
+      summary: ETA for a shipment based on the latest trusted position
+      parameters:
+        - $ref: '#/components/parameters/ShipmentId'
+      responses:
+        '200':
+          description: ETA estimate with confidence
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /fleet/vehicles:
+    get:
+      tags: [Fleet]
+      summary: List vehicles
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [available, in_use, maintenance, retired]
+        - name: warehouseId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Paginated vehicles
+    post:
+      tags: [Fleet]
+      summary: Create a vehicle (fleet admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [warehouseId, plateNumber, vehicleType, capacityWeightKg, capacityVolumeM3]
+              properties:
+                warehouseId: { type: string, format: uuid }
+                plateNumber: { type: string }
+                vehicleType:
+                  type: string
+                  enum: [van, truck, refrigerated_truck, motorcycle]
+                capacityWeightKg: { type: number }
+                capacityVolumeM3: { type: number }
+                odometerKm: { type: number }
+                insuranceExpiresOn: { type: string, format: date }
+      responses:
+        '201':
+          description: Vehicle created
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /fleet/vehicles/{id}:
+    patch:
+      tags: [Fleet]
+      summary: Update a vehicle (fleet admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [available, in_use, maintenance, retired]
+                odometerKm: { type: number }
+                capacityWeightKg: { type: number }
+                capacityVolumeM3: { type: number }
+                insuranceExpiresOn: { type: string, format: date, nullable: true }
+      responses:
+        '200':
+          description: Vehicle updated
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /fleet/drivers:
+    get:
+      tags: [Fleet]
+      summary: List drivers
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [available, on_duty, off_duty, suspended]
+        - name: warehouseId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Paginated drivers
+    post:
+      tags: [Fleet]
+      summary: Create a driver profile for an existing driver user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, warehouseId, licenseNumber, licenseExpiresOn, phone]
+              properties:
+                userId: { type: string, format: uuid }
+                warehouseId: { type: string, format: uuid }
+                licenseNumber: { type: string }
+                licenseExpiresOn: { type: string, format: date }
+                phone: { type: string }
+      responses:
+        '201':
+          description: Driver created
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /fleet/drivers/{id}:
+    patch:
+      tags: [Fleet]
+      summary: Update driver status or current vehicle
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [available, on_duty, off_duty, suspended]
+                currentVehicleId: { type: string, format: uuid, nullable: true }
+                phone: { type: string }
+      responses:
+        '200':
+          description: Driver updated
+
+  /fleet/maintenance:
+    get:
+      tags: [Fleet]
+      summary: List maintenance records
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: vehicleId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [scheduled, in_progress, completed, cancelled]
+      responses:
+        '200':
+          description: Paginated maintenance records
+    post:
+      tags: [Fleet]
+      summary: Schedule maintenance (vehicle must not be in use)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vehicleId, maintenanceType, description, scheduledAt]
+              properties:
+                vehicleId: { type: string, format: uuid }
+                maintenanceType:
+                  type: string
+                  enum: [preventive, repair, inspection, tyres, other]
+                description: { type: string }
+                scheduledAt: { type: string, format: date-time }
+                odometerKm: { type: number }
+                costCents: { type: integer }
+                vendor: { type: string }
+      responses:
+        '201':
+          description: Maintenance scheduled
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /fleet/maintenance/{id}/complete:
+    patch:
+      tags: [Fleet]
+      summary: Complete maintenance and return the vehicle to service
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                odometerKm: { type: number }
+                costCents: { type: integer }
+      responses:
+        '200':
+          description: Maintenance completed
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /fleet/overview:
+    get:
+      tags: [Fleet]
+      summary: Fleet and driver status counts with latest positions
+      responses:
+        '200':
+          description: Fleet overview
+
+  /warehouses:
+    get:
+      tags: [Warehouses]
+      summary: List warehouses
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: active
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Paginated warehouses
+    post:
+      tags: [Warehouses]
+      summary: Create a warehouse (fleet admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, code, addressLine, city, lat, lng]
+              properties:
+                name: { type: string }
+                code: { type: string, pattern: '^[A-Z0-9-]+$' }
+                addressLine: { type: string }
+                city: { type: string }
+                country: { type: string, minLength: 2, maxLength: 2, default: IN }
+                lat: { type: number }
+                lng: { type: number }
+                timezone: { type: string, default: UTC }
+      responses:
+        '201':
+          description: Warehouse created
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /warehouses/{id}:
+    get:
+      tags: [Warehouses]
+      summary: Warehouse detail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Warehouse
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /warehouses/{id}/overview:
+    get:
+      tags: [Warehouses]
+      summary: Warehouse workload, inbound/outbound shipments and vehicle mix
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Warehouse overview
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /routes/optimize:
+    post:
+      tags: [Routes]
+      summary: Optimize and persist a route plan for a shipment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shipmentId]
+              properties:
+                shipmentId: { type: string, format: uuid }
+                vehicleId: { type: string, format: uuid }
+                driverId: { type: string, format: uuid }
+                averageSpeedKph: { type: number, minimum: 10, maximum: 120 }
+      responses:
+        '201':
+          description: Route plan created
+        '422':
+          description: Infeasible capacity or delivery windows
+        '503':
+          description: Routing service unavailable
+
+  /routes/{id}:
+    get:
+      tags: [Routes]
+      summary: Read a stored route plan
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Route plan with ordered stops
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: List notifications (dispatch and fleet roles)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [queued, sending, sent, failed, dead_letter]
+        - name: shipmentId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Paginated notifications
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /notifications/stats:
+    get:
+      tags: [Notifications]
+      summary: Notification counts by status
+      responses:
+        '200':
+          description: Status counts
+
+  /notifications/{id}/retry:
+    post:
+      tags: [Notifications]
+      summary: Requeue a failed notification (fleet admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Notification requeued
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /integrations/status:
+    get:
+      tags: [Integrations]
+      summary: Report which integrations are configured versus sandboxed
+      security: []
+      responses:
+        '200':
+          description: Integration status map
+
+  /integrations/geocode:
+    post:
+      tags: [Integrations]
+      summary: Geocode an address (sandbox deterministic unless a provider is configured)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address]
+              properties:
+                address: { type: string, minLength: 3 }
+      responses:
+        '200':
+          description: Coordinates and provider metadata
+        '502':
+          description: Maps provider unavailable
+
+  /webhooks/notifications:
+    post:
+      tags: [Webhooks]
+      summary: Notification provider delivery callback (HMAC-SHA256 signed)
+      security: []
+      parameters:
+        - name: x-routesphere-signature
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, status]
+              properties:
+                id: { type: string }
+                status:
+                  type: string
+                  enum: [delivered, failed, bounced]
+                notificationId: { type: string, format: uuid }
+                error: { type: string }
+      responses:
+        '200':
+          description: Webhook accepted (duplicates are acknowledged)
+        '401':
+          description: Invalid signature
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    ShipmentId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, minLength: 8, maxLength: 200 }
+
+  responses:
+    Unauthorized:
+      description: Missing, invalid or expired credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: The caller's role or resource scope does not permit this action
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: The request conflicts with current state (stale version, duplicate, illegal transition)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+            requestId: { type: string }
+            details: { type: object, additionalProperties: true }
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+        totalPages: { type: integer }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        fullName: { type: string }
+        role:
+          type: string
+          enum: [fleet_admin, dispatcher, warehouse_operator, driver, customer]
+        phone: { type: string, nullable: true }
+        isActive: { type: boolean }
+    Shipment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        reference: { type: string, example: RS-2026-100001 }
+        status:
+          type: string
+          enum: [pending, assigned, in_transit, delivered, failed, cancelled]
+        priority:
+          type: string
+          enum: [standard, express, same_day]
+        recipient_name: { type: string }
+        destination_address: { type: string }
+        destination_city: { type: string }
+        promised_at: { type: string, format: date-time }
+        is_delayed: { type: boolean }
+        version: { type: integer }
+        assigned_driver_id: { type: string, format: uuid, nullable: true }
+        assigned_vehicle_id: { type: string, format: uuid, nullable: true }
+    ShipmentDetail:
+      allOf:
+        - $ref: '#/components/schemas/Shipment'
+        - type: object
+          properties:
+            stops:
+              type: array
+              items: { type: object }
+            history:
+              type: array
+              items: { type: object }
+            proof: { type: object, nullable: true }
+    CreateShipmentRequest:
+      type: object
+      required:
+        - customerId
+        - originWarehouseId
+        - recipientName
+        - recipientPhone
+        - destinationAddress
+        - destinationCity
+        - destinationLat
+        - destinationLng
+        - weightKg
+        - volumeM3
+        - pickupWindowStart
+        - pickupWindowEnd
+        - deliveryWindowStart
+        - deliveryWindowEnd
+      properties:
+        customerId: { type: string, format: uuid }
+        originWarehouseId: { type: string, format: uuid }
+        recipientName: { type: string, minLength: 2, maxLength: 120 }
+        recipientPhone: { type: string, minLength: 6, maxLength: 30 }
+        destinationAddress: { type: string, minLength: 5, maxLength: 300 }
+        destinationCity: { type: string, minLength: 2, maxLength: 100 }
+        destinationLat: { type: number, minimum: -90, maximum: 90 }
+        destinationLng: { type: number, minimum: -180, maximum: 180 }
+        priority:
+          type: string
+          enum: [standard, express, same_day]
+          default: standard
+        weightKg: { type: number, exclusiveMinimum: true, maximum: 50000 }
+        volumeM3: { type: number, exclusiveMinimum: true, maximum: 500 }
+        pickupWindowStart: { type: string, format: date-time }
+        pickupWindowEnd: { type: string, format: date-time }
+        deliveryWindowStart: { type: string, format: date-time }
+        deliveryWindowEnd: { type: string, format: date-time }
+        promisedAt: { type: string, format: date-time }
+        notes: { type: string, maxLength: 1000 }
+    UpdateShipmentRequest:
+      type: object
+      properties:
+        recipientName: { type: string }
+        recipientPhone: { type: string }
+        destinationAddress: { type: string }
+        destinationCity: { type: string }
+        destinationLat: { type: number }
+        destinationLng: { type: number }
+        priority:
+          type: string
+          enum: [standard, express, same_day]
+        notes: { type: string, nullable: true }
+        promisedAt: { type: string, format: date-time }
